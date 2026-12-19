@@ -1,0 +1,266 @@
+import "./style.css";
+
+type JsonObject = Record<string, unknown>;
+type DatasetMeta = {
+  dataset: string;
+  filename: string;
+  updated_at: string;
+  bytes: number;
+  record_count: number | null;
+};
+type Catalog = { updated_at?: string | null; datasets: DatasetMeta[] };
+type Row = Record<string, unknown>;
+
+const root = document.querySelector<HTMLDivElement>("#app");
+if (!root) throw new Error("App root is missing");
+
+root.innerHTML = [
+  '<div class="shell">',
+  '  <header class="topbar"><a class="brand" href="/" aria-label="Atlas Market Data Startseite"><span class="brand-mark">A</span><span>ATLAS <b>MARKET DATA</b></span></a><span class="live-pill"><i></i> Atlas live</span></header>',
+  '  <main>',
+  '    <section class="intro"><div><p class="eyebrow">MARKTDATEN · DIREKT VOM RASPBERRY PI</p><h1>Ein klarer Blick<br /><em>auf deine Daten.</em></h1><p class="intro-copy">Aktuelle Scraper-Ergebnisse werden bei jedem Abruf sicher von Atlas geladen.</p></div><div class="intro-note"><span class="note-icon">↗</span><span>Quelle<br /><strong>Atlas · Heimnetz</strong></span></div></section>',
+  '    <section class="toolbar"><div class="dataset-control"><label for="dataset-select">Datensatz</label><select id="dataset-select" disabled><option>Lade verfügbare Daten …</option></select></div><div class="toolbar-right"><span id="last-refresh" class="refresh-time">Verbindung wird hergestellt</span><button id="refresh" class="refresh-button" type="button" aria-label="Daten aktualisieren"><span aria-hidden="true">↻</span> Aktualisieren</button></div></section>',
+  '    <section id="message" class="message" role="status" hidden></section>',
+  '    <section id="summary" class="summary-grid" aria-live="polite"></section>',
+  '    <section class="content-grid"><div class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">VERLAUF</p><h2 id="chart-title">Datensatz auswählen</h2></div><label id="instrument-wrap" class="instrument-control" hidden><span>Wert</span><select id="instrument-select"></select></label></div><div id="chart" class="chart-area"><div class="empty-state">Die Daten werden geladen.</div></div></div>',
+  '      <aside class="panel detail-panel"><p class="eyebrow">DATENQUELLE</p><h2 id="source-name">Atlas Scraper</h2><p id="dataset-description" class="muted">Lesezugriff über einen geschützten HTTPS-Endpunkt.</p><div class="detail-rule"></div><div class="detail-row"><span>Aktualisiert</span><strong id="dataset-updated">–</strong></div><div class="detail-row"><span>Datensätze</span><strong id="record-total">–</strong></div><div class="detail-row"><span>Größe</span><strong id="dataset-size">–</strong></div><div class="detail-row"><span>Transport</span><strong class="secure-label">HTTPS · geschützt</strong></div></aside></section>',
+  '    <section class="panel table-panel"><div class="table-heading"><div><p class="eyebrow">DATENANSICHT</p><h2>Einträge</h2></div><label class="search-wrap"><span class="sr-only">Datensätze filtern</span><span aria-hidden="true">⌕</span><input id="row-search" type="search" placeholder="Symbol oder Wert suchen" autocomplete="off" /></label></div><div id="table-meta" class="table-meta">Noch kein Datensatz geladen</div><div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div><p id="table-foot" class="table-foot"></p></section>',
+  '  </main>',
+  '  <footer><span>ATLAS MARKET DATA</span><span>Direkter Datenabruf · keine AWS-Übertragung</span></footer>',
+  '</div>'
+].join("");
+
+const datasetSelect = document.querySelector<HTMLSelectElement>("#dataset-select")!;
+const refreshButton = document.querySelector<HTMLButtonElement>("#refresh")!;
+const instrumentSelect = document.querySelector<HTMLSelectElement>("#instrument-select")!;
+const instrumentWrap = document.querySelector<HTMLElement>("#instrument-wrap")!;
+const searchInput = document.querySelector<HTMLInputElement>("#row-search")!;
+let catalog: Catalog = { datasets: [] };
+let activeMeta: DatasetMeta | undefined;
+let activeDocument: JsonObject | undefined;
+let allRows: Row[] = [];
+
+const priority: Record<string, number> = {
+  equity_hourly_prices: 0,
+  equity_hourly_prices_history: 1,
+  major_forex_hourly_rates: 2,
+  major_forex_daily_rates_history: 3,
+  crypto_hourly_prices: 4,
+  sp500_upcoming_earnings: 5,
+  earth_materials_hourly_prices: 6,
+  sp500_companies: 7
+};
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char] as string);
+}
+
+function asObject(value: unknown): JsonObject | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : undefined;
+}
+
+function niceName(value: string): string {
+  const names: Record<string, string> = {
+    equity_hourly_prices: "Aktien · Stundenkurse",
+    equity_hourly_prices_history: "Aktien · historische Kurse",
+    major_forex_hourly_rates: "Devisen · Stundenkurse",
+    major_forex_hourly_rates_history: "Devisen · Stundenhistorie",
+    major_forex_daily_rates_history: "Devisen · 5-Jahres-Historie",
+    crypto_hourly_prices: "Krypto · Stundenkurse",
+    sp500_upcoming_earnings: "Earnings · Termine",
+    earth_materials_hourly_prices: "Rohstoffe · Stundenkurse",
+    sp500_companies: "Unternehmen · Profile"
+  };
+  return names[value] || value.replaceAll("_", " ");
+}
+
+function formatDate(value: unknown): string {
+  if (typeof value !== "string" || !value) return "–";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: value.includes("T") ? "short" : undefined }).format(date);
+}
+
+function formatCell(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === "") return "–";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    const digits = /volume|count|shares/i.test(key) ? 0 : 4;
+    return new Intl.NumberFormat("de-DE", { maximumFractionDigits: digits }).format(value);
+  }
+  if (typeof value === "boolean") return value ? "Ja" : "Nein";
+  if (typeof value === "string" && /date|time|timestamp/i.test(key)) return formatDate(value);
+  if (Array.isArray(value)) return value.length + " Einträge";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+function extractRows(document: JsonObject): Row[] {
+  const dataset = String(document.dataset || "");
+  const companies = document.companies;
+  if (dataset.includes("earnings") && Array.isArray(companies)) {
+    return companies.flatMap((company) => {
+      const entry = asObject(company);
+      if (!entry || !Array.isArray(entry.earnings_dates)) return [];
+      return entry.earnings_dates.map((event) => ({ symbol: entry.symbol, name: entry.name, ...(asObject(event) || {}) }));
+    });
+  }
+  for (const key of ["prices", "rates", "companies", "records", "items", "data", "history"]) {
+    const value = document[key];
+    if (Array.isArray(value)) return value.map(asObject).filter((row): row is Row => Boolean(row));
+  }
+  return [];
+}
+
+function fieldValue(row: Row, candidates: string[]): unknown {
+  for (const candidate of candidates) if (row[candidate] !== undefined && row[candidate] !== null) return row[candidate];
+  return undefined;
+}
+
+function renderChart(rows: Row[], datasetName: string): void {
+  const chart = document.querySelector<HTMLDivElement>("#chart")!;
+  const title = document.querySelector<HTMLHeadingElement>("#chart-title")!;
+  title.textContent = niceName(datasetName);
+  const numberKey = ["close", "rate", "price", "value", "last"].find((key) => rows.some((row) => typeof row[key] === "number"));
+  const timeKey = ["bar_time", "date", "timestamp", "datetime", "time"].find((key) => rows.some((row) => typeof row[key] === "string"));
+  if (!numberKey || !timeKey) {
+    chart.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Für diesen Datensatz ist keine Zeitreihe vorhanden.</strong><span>Die Einträge stehen unten in der Tabelle.</span></div>';
+    return;
+  }
+  const symbols = Array.from(new Set(rows.map((row) => String(fieldValue(row, ["symbol", "ticker", "pair"]) || "")).filter(Boolean))).sort();
+  const selected = instrumentSelect.value || symbols[0] || "";
+  const visible = rows.filter((row) => !selected || String(fieldValue(row, ["symbol", "ticker", "pair"]) || "") === selected);
+  const points = visible.map((row) => ({
+    x: Date.parse(String(row[timeKey])) || 0,
+    y: Number(row[numberKey])
+  })).filter((point) => Number.isFinite(point.y)).sort((a, b) => a.x - b.x).slice(-240);
+  if (points.length < 2) {
+    chart.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Zu wenige Werte für einen Verlauf.</strong><span>Neue Scraper-Läufe ergänzen die Zeitreihe.</span></div>';
+    return;
+  }
+  const width = 900, height = 260, padX = 12, padY = 18;
+  const min = Math.min(...points.map((point) => point.y));
+  const max = Math.max(...points.map((point) => point.y));
+  const span = max - min || 1;
+  const coords = points.map((point, index) => {
+    const x = padX + (index / (points.length - 1)) * (width - padX * 2);
+    const y = height - padY - ((point.y - min) / span) * (height - padY * 2);
+    return [x, y];
+  });
+  const path = coords.map((point, index) => (index ? "L" : "M") + point[0].toFixed(1) + " " + point[1].toFixed(1)).join(" ");
+  const last = points[points.length - 1];
+  const chartSvg = '<svg class="line-chart" viewBox="0 0 900 260" role="img" aria-label="Kursverlauf ' + escapeHtml(selected || datasetName) + '">' +
+    '<line x1="0" y1="66" x2="900" y2="66" class="chart-grid"/><line x1="0" y1="130" x2="900" y2="130" class="chart-grid"/><line x1="0" y1="194" x2="900" y2="194" class="chart-grid"/>' +
+    '<path d="' + path + '" class="chart-line"/><circle cx="' + coords[coords.length - 1][0].toFixed(1) + '" cy="' + coords[coords.length - 1][1].toFixed(1) + '" r="4.5" class="chart-dot"/>' +
+    "</svg>";
+  chart.innerHTML = '<div class="chart-value"><strong>' + escapeHtml(formatCell(numberKey, last.y)) + '</strong><span>' + escapeHtml(formatDate(visible[visible.length - 1]?.[timeKey])) + '</span></div>' + chartSvg +
+    '<div class="chart-axis"><span>' + escapeHtml(formatDate(visible[0]?.[timeKey])) + '</span><span>' + points.length + " Werte · " + escapeHtml(selected || "alle Werte") + "</span><span>" + escapeHtml(formatDate(visible[visible.length - 1]?.[timeKey])) + "</span></div>";
+}
+
+function summaryCards(rows: Row[], meta: DatasetMeta): string {
+  const symbols = new Set(rows.map((row) => fieldValue(row, ["symbol", "ticker", "pair"])).filter((value) => value !== undefined));
+  const recent = rows.length ? rows[rows.length - 1] : undefined;
+  const latest = recent ? fieldValue(recent, ["close", "rate", "price", "value"]) : undefined;
+  return [
+    '<article class="summary-card"><span>Werte im Datensatz</span><strong>' + escapeHtml(symbols.size || rows.length) + '</strong><small>Instrumente und Einträge</small></article>',
+    '<article class="summary-card"><span>Einträge</span><strong>' + escapeHtml(rows.length.toLocaleString("de-DE")) + '</strong><small>Zeilen verfügbar</small></article>',
+    '<article class="summary-card"><span>Letzter Messwert</span><strong>' + escapeHtml(latest === undefined ? "–" : formatCell("close", latest)) + '</strong><small>' + escapeHtml(recent ? fieldValue(recent, ["symbol", "ticker", "pair"]) || "Aktueller Datensatz" : "Noch keine Messung") + '</small></article>',
+    '<article class="summary-card"><span>Snapshot</span><strong class="summary-date">' + escapeHtml(formatDate(meta.updated_at)) + '</strong><small>vom Atlas-Pi</small></article>'
+  ].join("");
+}
+
+function renderTable(rows: Row[]): void {
+  const query = searchInput.value.trim().toLocaleLowerCase("de-DE");
+  const filtered = query ? rows.filter((row) => Object.values(row).some((value) => formatCell("", value).toLocaleLowerCase("de-DE").includes(query))) : rows;
+  const preferred = ["symbol", "ticker", "name", "pair", "bar_time", "date", "open", "high", "low", "close", "rate", "volume", "publication_timing"];
+  const allKeys = Array.from(new Set(filtered.flatMap((row) => Object.keys(row))));
+  const columns = preferred.filter((key) => allKeys.includes(key)).concat(allKeys.filter((key) => !preferred.includes(key))).slice(0, 10);
+  document.querySelector<HTMLTableSectionElement>("#table-head")!.innerHTML = columns.length ? "<tr>" + columns.map((key) => "<th>" + escapeHtml(key.replaceAll("_", " ")) + "</th>").join("") + "</tr>" : "";
+  const shown = filtered.slice(0, 100);
+  document.querySelector<HTMLTableSectionElement>("#table-body")!.innerHTML = shown.map((row) => "<tr>" + columns.map((key) => "<td>" + escapeHtml(formatCell(key, row[key])) + "</td>").join("") + "</tr>").join("");
+  document.querySelector<HTMLElement>("#table-meta")!.textContent = filtered.length.toLocaleString("de-DE") + " Einträge" + (query ? " · gefiltert" : "");
+  document.querySelector<HTMLElement>("#table-foot")!.textContent = filtered.length > shown.length ? "Die Tabelle zeigt die ersten 100 passenden Einträge. Suche, um weitere Werte einzugrenzen." : "";
+}
+
+function setMessage(message: string, error = false): void {
+  const element = document.querySelector<HTMLElement>("#message")!;
+  element.hidden = !message;
+  element.classList.toggle("error", error);
+  element.textContent = message;
+}
+
+function renderDataset(): void {
+  if (!activeMeta || !activeDocument) return;
+  allRows = extractRows(activeDocument);
+  document.querySelector<HTMLDivElement>("#summary")!.innerHTML = summaryCards(allRows, activeMeta);
+  document.querySelector<HTMLElement>("#source-name")!.textContent = String(activeDocument.provider || "Atlas Scraper");
+  document.querySelector<HTMLElement>("#dataset-description")!.textContent = "Dataset: " + niceName(activeMeta.dataset);
+  document.querySelector<HTMLElement>("#dataset-updated")!.textContent = formatDate(activeMeta.updated_at);
+  document.querySelector<HTMLElement>("#record-total")!.textContent = Number(activeMeta.record_count ?? allRows.length).toLocaleString("de-DE");
+  document.querySelector<HTMLElement>("#dataset-size")!.textContent = (activeMeta.bytes / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " KB";
+  const symbols = Array.from(new Set(allRows.map((row) => String(fieldValue(row, ["symbol", "ticker", "pair"]) || "")).filter(Boolean))).sort();
+  instrumentWrap.hidden = symbols.length < 2;
+  instrumentSelect.innerHTML = symbols.map((symbol) => '<option value="' + escapeHtml(symbol) + '">' + escapeHtml(symbol) + "</option>").join("");
+  renderChart(allRows, activeMeta.dataset);
+  renderTable(allRows);
+  setMessage("");
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Datenabruf fehlgeschlagen (" + response.status + ")");
+  return body as T;
+}
+
+async function loadDataset(meta: DatasetMeta): Promise<void> {
+  activeMeta = meta;
+  activeDocument = undefined;
+  document.querySelector<HTMLDivElement>("#chart")!.innerHTML = '<div class="empty-state">Atlas-Datensatz wird geladen …</div>';
+  try {
+    activeDocument = await fetchJson<JsonObject>("/api/data?dataset=" + encodeURIComponent(meta.filename));
+    renderDataset();
+  } catch (error) {
+    setMessage(error instanceof Error ? error.message : "Datensatz konnte nicht geladen werden.", true);
+    document.querySelector<HTMLDivElement>("#chart")!.innerHTML = '<div class="empty-state">Der Datensatz ist momentan nicht verfügbar.</div>';
+  }
+}
+
+async function loadCatalog(keepSelection = true): Promise<void> {
+  setMessage("");
+  refreshButton.disabled = true;
+  try {
+    catalog = await fetchJson<Catalog>("/api/data");
+    const datasets = [...(catalog.datasets || [])].sort((a, b) => (priority[a.dataset] ?? 99) - (priority[b.dataset] ?? 99) || a.dataset.localeCompare(b.dataset));
+    datasetSelect.innerHTML = datasets.map((meta) => '<option value="' + escapeHtml(meta.filename) + '">' + escapeHtml(niceName(meta.dataset)) + "</option>").join("");
+    datasetSelect.disabled = datasets.length === 0;
+    document.querySelector<HTMLElement>("#last-refresh")!.textContent = "Abfrage " + new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" }).format(new Date());
+    if (!datasets.length) {
+      activeMeta = undefined;
+      activeDocument = undefined;
+      document.querySelector<HTMLDivElement>("#summary")!.innerHTML = "";
+      document.querySelector<HTMLDivElement>("#chart")!.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Atlas ist erreichbar, aber noch keine Datensätze sind veröffentlicht.</strong><span>Der Scraper legt nach seinem nächsten Lauf die ersten Dateien ab.</span></div>';
+      document.querySelector<HTMLElement>("#table-meta")!.textContent = "Keine Datensätze verfügbar";
+      return;
+    }
+    const previous = keepSelection && activeMeta ? datasets.find((item) => item.dataset === activeMeta?.dataset) : undefined;
+    const selected = previous || datasets[0];
+    datasetSelect.value = selected.filename;
+    await loadDataset(selected);
+  } catch (error) {
+    setMessage(error instanceof Error ? error.message : "Atlas konnte nicht erreicht werden.", true);
+    document.querySelector<HTMLDivElement>("#chart")!.innerHTML = '<div class="empty-state">Die Verbindung zu Atlas konnte nicht aufgebaut werden.</div>';
+  } finally {
+    refreshButton.disabled = false;
+  }
+}
+
+datasetSelect.addEventListener("change", () => {
+  const selected = catalog.datasets.find((item) => item.filename === datasetSelect.value);
+  if (selected) void loadDataset(selected);
+});
+refreshButton.addEventListener("click", () => void loadCatalog(true));
+instrumentSelect.addEventListener("change", () => renderChart(allRows, activeMeta?.dataset || ""));
+searchInput.addEventListener("input", () => renderTable(allRows));
+void loadCatalog(false);
