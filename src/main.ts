@@ -22,7 +22,7 @@ root.innerHTML = [
   '    <section class="toolbar"><div class="dataset-control"><label for="dataset-select">Datensatz</label><select id="dataset-select" disabled><option>Lade verfügbare Daten …</option></select></div><div class="toolbar-right"><span id="last-refresh" class="refresh-time">Verbindung wird hergestellt</span><button id="refresh" class="refresh-button" type="button" aria-label="Daten aktualisieren"><span aria-hidden="true">↻</span> Aktualisieren</button></div></section>',
   '    <section id="message" class="message" role="status" hidden></section>',
   '    <section id="summary" class="summary-grid" aria-live="polite"></section>',
-  '    <section class="content-grid"><div class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">VERLAUF</p><h2 id="chart-title">Datensatz auswählen</h2></div><div class="chart-controls"><label id="instrument-wrap" class="instrument-control" hidden><span>Aktie</span><select id="instrument-select"></select></label><label id="range-wrap" class="instrument-control" hidden><span>Zeitraum</span><select id="range-select"><option value="max">Maximum</option><option value="5y">5 Jahre</option><option value="3y">3 Jahre</option><option value="1y">1 Jahr</option><option value="6m">6 Monate</option><option value="3m">3 Monate</option><option value="1m" selected>1 Monat</option><option value="1w">1 Woche</option><option value="3d">3 Tage</option></select></label></div></div><div id="chart" class="chart-area"><div class="empty-state">Die Daten werden geladen.</div></div><p id="history-coverage" class="history-coverage" hidden></p></div>',
+  '    <section class="content-grid"><div class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">VERLAUF</p><h2 id="chart-title">Datensatz auswählen</h2></div><div class="chart-controls"><label id="instrument-wrap" class="instrument-control" hidden><span>Aktie</span><select id="instrument-select"></select></label><label id="range-wrap" class="instrument-control" hidden><span>Zeitraum</span><select id="range-select"><option value="max" selected>Maximum</option><option value="5y">5 Jahre</option><option value="3y">3 Jahre</option><option value="1y">1 Jahr</option><option value="6m">6 Monate</option><option value="3m">3 Monate</option><option value="1m">1 Monat</option><option value="1w">1 Woche</option><option value="3d">3 Tage</option></select></label></div></div><div id="chart" class="chart-area"><div class="empty-state">Die Daten werden geladen.</div></div><p id="history-coverage" class="history-coverage" hidden></p></div>',
   '      <aside class="panel detail-panel"><p class="eyebrow">DATENQUELLE</p><h2 id="source-name">Atlas Scraper</h2><p id="dataset-description" class="muted">Lesezugriff über einen geschützten HTTPS-Endpunkt.</p><div class="detail-rule"></div><div class="detail-row"><span>Aktualisiert</span><strong id="dataset-updated">–</strong></div><div class="detail-row"><span>Datensätze</span><strong id="record-total">–</strong></div><div class="detail-row"><span>Größe</span><strong id="dataset-size">–</strong></div><div class="detail-row"><span>Transport</span><strong class="secure-label">HTTPS · geschützt</strong></div></aside></section>',
   '    <section class="panel table-panel"><div class="table-heading"><div><p class="eyebrow">DATENANSICHT</p><h2>Einträge</h2></div><label class="search-wrap"><span class="sr-only">Datensätze filtern</span><span aria-hidden="true">⌕</span><input id="row-search" type="search" placeholder="Symbol oder Wert suchen" autocomplete="off" /></label></div><div id="table-meta" class="table-meta">Noch kein Datensatz geladen</div><div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div><p id="table-foot" class="table-foot"></p></section>',
   '  </main>',
@@ -148,7 +148,7 @@ function renderChart(rows: Row[], datasetName: string): void {
     return weekday !== 0 && weekday !== 6;
   }).sort((a, b) => a.x - b.x);
   const rangeDays: Record<string, number> = { "3d": 3, "1w": 7, "1m": 30, "3m": 91, "6m": 183, "1y": 365, "3y": 1095, "5y": 1825 };
-  const selectedRange = rangeSelect.value || "1m";
+  const selectedRange = rangeSelect.value || "max";
   const latestTimestamp = businessPoints.length ? businessPoints[businessPoints.length - 1].x : 0;
   const cutoffDays = rangeDays[selectedRange];
   const datedPoints = cutoffDays
@@ -290,6 +290,7 @@ function renderDataset(): void {
     return '<option value="' + escapeHtml(symbol) + '">' + escapeHtml(label) + "</option>";
   }).join("");
   if (symbols.includes(previousSymbol)) instrumentSelect.value = previousSymbol;
+  else if (isEquity && symbols.includes("AAPL")) instrumentSelect.value = "AAPL";
   if (isEquity && instrumentSelect.value) void loadEquityHistory(instrumentSelect.value);
   else renderChart(allRows, activeMeta.dataset);
   renderTable(allRows);
@@ -334,7 +335,7 @@ async function loadCatalog(keepSelection = true): Promise<void> {
       return;
     }
     const previous = keepSelection && activeMeta ? datasets.find((item) => item.dataset === activeMeta?.dataset) : undefined;
-    const selected = previous || datasets[0];
+    const selected = previous || datasets.find((item) => item.dataset === "equity_hourly_prices") || datasets[0];
     datasetSelect.value = selected.filename;
     document.querySelector<HTMLElement>("#last-refresh")!.textContent = "Datenstand Berlin: " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }).format(new Date(selected.updated_at));
     await loadDataset(selected);
