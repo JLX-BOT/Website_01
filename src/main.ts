@@ -199,6 +199,7 @@ function berlinToday(): string {
 }
 
 function numericValue(value: unknown): number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
   const number = typeof value === "number" ? value : Number(value);
   return Number.isFinite(number) ? number : undefined;
 }
