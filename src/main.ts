@@ -46,8 +46,10 @@ const priority: Record<string, number> = {
   major_forex_hourly_rates: 2,
   major_forex_daily_rates_history: 3,
   crypto_hourly_prices: 4,
+  cryptocurrency_hourly_prices: 4,
   sp500_upcoming_earnings: 5,
   earth_materials_hourly_prices: 6,
+  earth_and_materials_hourly_prices: 6,
   sp500_companies: 7
 };
 
@@ -69,8 +71,10 @@ function niceName(value: string): string {
     major_forex_hourly_rates_history: "Devisen · Stundenhistorie",
     major_forex_daily_rates_history: "Devisen · 5-Jahres-Historie",
     crypto_hourly_prices: "Krypto · Stundenkurse",
+    cryptocurrency_hourly_prices: "Krypto · Stundenkurse",
     sp500_upcoming_earnings: "Earnings · Termine",
     earth_materials_hourly_prices: "Rohstoffe · Stundenkurse",
+    earth_and_materials_hourly_prices: "Rohstoffe · Stundenkurse",
     sp500_companies: "Unternehmen · Profile"
   };
   return names[value] || value.replaceAll("_", " ");
