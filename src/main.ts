@@ -22,7 +22,7 @@ root.innerHTML = [
   '    <section class="toolbar"><div class="dataset-control"><label for="dataset-select">Datensatz</label><select id="dataset-select" disabled><option>Lade verfügbare Daten …</option></select></div><div class="toolbar-right"><span id="last-refresh" class="refresh-time">Verbindung wird hergestellt</span><button id="refresh" class="refresh-button" type="button" aria-label="Daten aktualisieren"><span aria-hidden="true">↻</span> Aktualisieren</button></div></section>',
   '    <section id="message" class="message" role="status" hidden></section>',
   '    <section id="summary" class="summary-grid" aria-live="polite"></section>',
-  '    <section class="content-grid"><div class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">VERLAUF</p><h2 id="chart-title">Datensatz auswählen</h2></div><div class="chart-controls"><label id="instrument-wrap" class="instrument-control" hidden><span>Aktie</span><select id="instrument-select"></select></label><label id="range-wrap" class="instrument-control" hidden><span>Zeitraum</span><select id="range-select"><option value="max" selected>Maximum</option><option value="5y">5 Jahre</option><option value="3y">3 Jahre</option><option value="1y">1 Jahr</option><option value="6m">6 Monate</option><option value="3m">3 Monate</option><option value="1m">1 Monat</option><option value="1w">1 Woche</option><option value="3d">3 Tage</option></select></label><label id="earnings-range-wrap" class="instrument-control" hidden><span>Earnings-Zeitraum</span><select id="earnings-range-select"><option value="upcoming" selected>Zukünftig</option><option value="past">Vergangen</option><option value="all">Alle Termine</option></select></label></div></div><div id="chart" class="chart-area"><div class="empty-state">Die Daten werden geladen.</div></div><p id="history-coverage" class="history-coverage" hidden></p></div>',
+  '    <section class="content-grid"><div class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">VERLAUF</p><h2 id="chart-title">Datensatz auswählen</h2></div><div class="chart-controls"><label id="instrument-wrap" class="instrument-control" hidden><span>Aktie</span><select id="instrument-select"></select></label><label id="range-wrap" class="instrument-control" hidden><span>Zeitraum</span><select id="range-select"><option value="max" selected>Maximum</option><option value="5y">5 Jahre</option><option value="3y">3 Jahre</option><option value="1y">1 Jahr</option><option value="6m">6 Monate</option><option value="3m">3 Monate</option><option value="1m">1 Monat</option><option value="1w">1 Woche</option><option value="3d">3 Tage</option></select></label><label id="earnings-range-wrap" class="instrument-control" hidden><span>Earnings-Zeitraum</span><select id="earnings-range-select"><option value="upcoming" selected>Zukünftig</option><option value="past">Vergangen</option><option value="all">Alle Termine</option></select></label><label id="earnings-currency-wrap" class="instrument-control" hidden><span>Währung</span><select id="earnings-currency-select"></select></label></div></div><div id="chart" class="chart-area"><div class="empty-state">Die Daten werden geladen.</div></div><p id="history-coverage" class="history-coverage" hidden></p></div>',
   '      <aside class="panel detail-panel"><p class="eyebrow">DATENQUELLE</p><h2 id="source-name">Atlas Scraper</h2><p id="dataset-description" class="muted">Lesezugriff über einen geschützten HTTPS-Endpunkt.</p><div class="detail-rule"></div><div class="detail-row"><span>Aktualisiert</span><strong id="dataset-updated">–</strong></div><div class="detail-row"><span>Datensätze</span><strong id="record-total">–</strong></div><div class="detail-row"><span>Größe</span><strong id="dataset-size">–</strong></div><div class="detail-row"><span>Transport</span><strong class="secure-label">HTTPS · geschützt</strong></div></aside></section>',
   '    <section class="panel table-panel"><div class="table-heading"><div><p class="eyebrow">DATENANSICHT</p><h2>Einträge</h2></div><label class="search-wrap"><span class="sr-only">Datensätze filtern</span><span aria-hidden="true">⌕</span><input id="row-search" type="search" placeholder="Symbol oder Wert suchen" autocomplete="off" /></label></div><div id="table-meta" class="table-meta">Noch kein Datensatz geladen</div><div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div><p id="table-foot" class="table-foot"></p></section>',
   '  </main>',
@@ -39,6 +39,8 @@ const rangeSelect = document.querySelector<HTMLSelectElement>("#range-select")!;
 const historyCoverage = document.querySelector<HTMLElement>("#history-coverage")!;
 const earningsRangeWrap = document.querySelector<HTMLElement>("#earnings-range-wrap")!;
 const earningsRangeSelect = document.querySelector<HTMLSelectElement>("#earnings-range-select")!;
+const earningsCurrencyWrap = document.querySelector<HTMLElement>("#earnings-currency-wrap")!;
+const earningsCurrencySelect = document.querySelector<HTMLSelectElement>("#earnings-currency-select")!;
 const searchInput = document.querySelector<HTMLInputElement>("#row-search")!;
 let catalog: Catalog = { datasets: [] };
 let activeMeta: DatasetMeta | undefined;
@@ -227,11 +229,12 @@ function earningsRowsInWindow(): Row[] {
   });
 }
 
-function renderEarningsChart(rows: Row[]): void {
+function renderEarningsChart(rows: Row[], currency: string): void {
   const chart = document.querySelector<HTMLDivElement>("#chart")!;
   const today = berlinToday();
   const weeks = new Map<string, { actual: number; estimate: number; count: number }>();
   for (const row of rows) {
+    if (String(row.revenue_currency || "USD") !== currency) continue;
     const dateText = String(row.date || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) continue;
     const date = new Date(dateText + "T00:00:00Z");
@@ -269,10 +272,10 @@ function renderEarningsChart(rows: Row[]): void {
     const actualY = baseY - actualHeight;
     const estimateY = actualY - estimateHeight;
     const actualRect = point.actual
-      ? '<rect class="revenue-actual" x="' + x.toFixed(1) + '" y="' + actualY.toFixed(1) + '" width="' + barWidth.toFixed(1) + '" height="' + Math.max(1, actualHeight).toFixed(1) + '"><title>' + escapeHtml(formatDate(point.week)) + ': gemeldet ' + escapeHtml(formatRevenue(point.actual)) + '</title></rect>'
+      ? '<rect class="revenue-actual" x="' + x.toFixed(1) + '" y="' + actualY.toFixed(1) + '" width="' + barWidth.toFixed(1) + '" height="' + Math.max(1, actualHeight).toFixed(1) + '"><title>' + escapeHtml(formatDate(point.week)) + ': gemeldet ' + escapeHtml(formatRevenue(point.actual, currency)) + '</title></rect>'
       : "";
     const estimateRect = point.estimate
-      ? '<rect class="revenue-estimate" x="' + x.toFixed(1) + '" y="' + estimateY.toFixed(1) + '" width="' + barWidth.toFixed(1) + '" height="' + Math.max(1, estimateHeight).toFixed(1) + '"><title>' + escapeHtml(formatDate(point.week)) + ': prognostiziert ' + escapeHtml(formatRevenue(point.estimate)) + '</title></rect>'
+      ? '<rect class="revenue-estimate" x="' + x.toFixed(1) + '" y="' + estimateY.toFixed(1) + '" width="' + barWidth.toFixed(1) + '" height="' + Math.max(1, estimateHeight).toFixed(1) + '"><title>' + escapeHtml(formatDate(point.week)) + ': prognostiziert ' + escapeHtml(formatRevenue(point.estimate, currency)) + '</title></rect>'
       : "";
     const month = point.week.slice(0, 7);
     const previousMonth = index ? points[index - 1].week.slice(0, 7) : "";
@@ -284,11 +287,11 @@ function renderEarningsChart(rows: Row[]): void {
   const first = points[0].week, last = points[points.length - 1].week;
   const actualTotal = points.reduce((sum, point) => sum + point.actual, 0);
   const estimateTotal = points.reduce((sum, point) => sum + point.estimate, 0);
-  chart.innerHTML = '<div class="chart-value"><div><strong>Revenue je Woche</strong><span>' + escapeHtml(formatDate(first)) + ' bis ' + escapeHtml(formatDate(last)) + '</span></div><b class="earnings-chart-total">' + escapeHtml(formatRevenue(actualTotal + estimateTotal)) + '</b></div>' +
+  chart.innerHTML = '<div class="chart-value"><div><strong>Revenue je Woche</strong><span>' + escapeHtml(formatDate(first)) + ' bis ' + escapeHtml(formatDate(last)) + '</span></div><b class="earnings-chart-total">' + escapeHtml(formatRevenue(actualTotal + estimateTotal, currency)) + '</b></div>' +
     '<svg class="revenue-chart" viewBox="0 0 900 250" role="img" aria-label="Wöchentlicher gemeldeter und prognostizierter Umsatz">' +
     '<line x1="' + left + '" y1="' + (top + usableHeight / 2) + '" x2="' + (width - right) + '" y2="' + (top + usableHeight / 2) + '" class="chart-grid"/>' +
     '<line x1="' + left + '" y1="' + (height - bottom) + '" x2="' + (width - right) + '" y2="' + (height - bottom) + '" class="chart-grid"/>' + bars + '</svg>' +
-    '<div class="revenue-legend"><span><i class="legend-actual"></i> Gemeldet: ' + escapeHtml(formatRevenue(actualTotal)) + '</span><span><i class="legend-estimate"></i> Prognostiziert: ' + escapeHtml(formatRevenue(estimateTotal)) + '</span></div>';
+    '<div class="revenue-legend"><span><i class="legend-actual"></i> Gemeldet: ' + escapeHtml(formatRevenue(actualTotal, currency)) + '</span><span><i class="legend-estimate"></i> Prognostiziert: ' + escapeHtml(formatRevenue(estimateTotal, currency)) + '</span></div>';
 }
 
 function renderEarningsView(): void {
@@ -303,17 +306,18 @@ function renderEarningsView(): void {
   });
   const companies = new Set(visibleEvents.map((row) => String(row.symbol || "")).filter(Boolean));
   const forecastCount = events.filter((row) => numericValue(row.revenue_estimate) !== undefined).length;
-  const reported = events.reduce((sum, row) => sum + (numericValue(row.reported_revenue) || 0), 0);
+  const currency = earningsCurrencySelect.value || "USD";
+  const reported = events.filter((row) => String(row.revenue_currency || "USD") === currency).reduce((sum, row) => sum + (numericValue(row.reported_revenue) || 0), 0);
   document.querySelector<HTMLDivElement>("#summary")!.innerHTML = [
     '<article class="summary-card"><span>Berichte in den nächsten 30 Tagen</span><strong>' + next30.length.toLocaleString("de-DE") + '</strong><small>Termine über alle Firmen</small></article>',
     '<article class="summary-card"><span>Firmen im Zeitraum</span><strong>' + companies.size.toLocaleString("de-DE") + '</strong><small>' + visibleEvents.length.toLocaleString("de-DE") + ' Termine</small></article>',
     '<article class="summary-card"><span>Revenue-Prognosen</span><strong>' + forecastCount.toLocaleString("de-DE") + '</strong><small>Termine mit Analystenschätzung</small></article>',
-    '<article class="summary-card"><span>Gemeldeter Umsatz</span><strong>' + escapeHtml(formatRevenue(reported)) + '</strong><small>Historische Reports · ' + escapeHtml(events.find((row) => row.revenue_currency)?.revenue_currency || "USD") + '</small></article>'
+    '<article class="summary-card"><span>Gemeldeter Umsatz · ' + escapeHtml(currency) + '</span><strong>' + escapeHtml(formatRevenue(reported, currency)) + '</strong><small>Historische Reports in ausgewählter Währung</small></article>'
   ].join("");
   const rangeLabel = earningsRangeSelect.options[earningsRangeSelect.selectedIndex]?.text || "Zukünftig";
-  document.querySelector<HTMLHeadingElement>("#chart-title")!.textContent = "Revenue-Verlauf · " + rangeLabel;
+  document.querySelector<HTMLHeadingElement>("#chart-title")!.textContent = "Revenue-Verlauf · " + currency + " · " + rangeLabel;
   document.querySelector<HTMLElement>("#record-total")!.textContent = events.length.toLocaleString("de-DE") + " Termine";
-  renderEarningsChart(visibleEvents);
+  renderEarningsChart(visibleEvents, currency);
 
   const query = searchInput.value.trim().toLocaleLowerCase("de-DE");
   const filtered = query ? visibleEvents.filter((row) =>
@@ -444,6 +448,13 @@ function renderDataset(): void {
   const isEquity = activeMeta.dataset === "equity_hourly_prices";
   const previousSymbol = instrumentSelect.value;
   earningsRangeWrap.hidden = !isEarnings;
+  const currencies = Array.from(new Set(allRows.map((row) => String(row.revenue_currency || "")).filter(Boolean))).sort();
+  const previousCurrency = earningsCurrencySelect.value;
+  earningsCurrencySelect.innerHTML = currencies.map((currency) => '<option value="' + escapeHtml(currency) + '">' + escapeHtml(currency) + '</option>').join("");
+  earningsCurrencyWrap.hidden = !isEarnings || currencies.length < 2;
+  if (currencies.includes(previousCurrency)) earningsCurrencySelect.value = previousCurrency;
+  else if (currencies.includes("USD")) earningsCurrencySelect.value = "USD";
+  else if (currencies.length) earningsCurrencySelect.value = currencies[0];
   instrumentWrap.hidden = isEarnings || (!isEquity && symbols.length < 2);
   rangeWrap.hidden = !isEquity;
   historyCoverage.hidden = !isEquity;
@@ -527,4 +538,5 @@ rangeSelect.addEventListener("change", () => activeMeta?.dataset === "equity_hou
 searchInput.placeholder = "Firma oder Ticker suchen";
 searchInput.addEventListener("input", () => activeMeta?.dataset === "sp500_upcoming_earnings" ? renderEarningsView() : renderTable(allRows));
 earningsRangeSelect.addEventListener("change", () => activeMeta?.dataset === "sp500_upcoming_earnings" ? renderEarningsView() : undefined);
+earningsCurrencySelect.addEventListener("change", () => activeMeta?.dataset === "sp500_upcoming_earnings" ? renderEarningsView() : undefined);
 void loadCatalog(false);
