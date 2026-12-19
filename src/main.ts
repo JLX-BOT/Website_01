@@ -16,13 +16,13 @@ if (!root) throw new Error("App root is missing");
 
 root.innerHTML = [
   '<div class="shell">',
-  '  <header class="topbar"><a class="brand" href="/" aria-label="Atlas Market Data Startseite"><span class="brand-mark">A</span><span>ATLAS <b>MARKET DATA</b></span></a><span class="live-pill"><i></i> Atlas live</span></header>',
+  '  <header class="topbar"><a class="brand" href="/" aria-label="Atlas Market Data Startseite"><span class="brand-mark">A</span><span>JLX SFTWR <b>STOCK DATA DASHBOARD</b></span></a><span class="live-pill"><i></i> Atlas live</span></header>',
   '  <main>',
-  '    <section class="intro"><div><p class="eyebrow">MARKTDATEN · DIREKT VOM RASPBERRY PI</p><h1>Ein klarer Blick<br /><em>auf deine Daten.</em></h1><p class="intro-copy">Aktuelle Scraper-Ergebnisse werden bei jedem Abruf sicher von Atlas geladen.</p></div><div class="intro-note"><span class="note-icon">↗</span><span>Quelle<br /><strong>Atlas · Heimnetz</strong></span></div></section>',
+  '    <section class="intro"><div><p class="eyebrow">MARKTDATEN · DIREKT VOM RASPBERRY PI</p><h1>💫 JLX SFTWR:<br /><em>Stock Data Dashboard</em>💫</h1><p class="intro-copy">Aktuelle und historische Aktienkurse werden bei jedem Abruf sicher von Atlas geladen.</p></div><div class="intro-note"><span class="note-icon">↗</span><span>Quelle<br /><strong>Atlas · Heimnetz</strong></span></div></section>',
   '    <section class="toolbar"><div class="dataset-control"><label for="dataset-select">Datensatz</label><select id="dataset-select" disabled><option>Lade verfügbare Daten …</option></select></div><div class="toolbar-right"><span id="last-refresh" class="refresh-time">Verbindung wird hergestellt</span><button id="refresh" class="refresh-button" type="button" aria-label="Daten aktualisieren"><span aria-hidden="true">↻</span> Aktualisieren</button></div></section>',
   '    <section id="message" class="message" role="status" hidden></section>',
   '    <section id="summary" class="summary-grid" aria-live="polite"></section>',
-  '    <section class="content-grid"><div class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">VERLAUF</p><h2 id="chart-title">Datensatz auswählen</h2></div><label id="instrument-wrap" class="instrument-control" hidden><span>Wert</span><select id="instrument-select"></select></label></div><div id="chart" class="chart-area"><div class="empty-state">Die Daten werden geladen.</div></div></div>',
+  '    <section class="content-grid"><div class="panel chart-panel"><div class="panel-heading"><div><p class="eyebrow">VERLAUF</p><h2 id="chart-title">Datensatz auswählen</h2></div><div class="chart-controls"><label id="instrument-wrap" class="instrument-control" hidden><span>Aktie</span><select id="instrument-select"></select></label><label id="range-wrap" class="instrument-control" hidden><span>Zeitraum</span><select id="range-select"><option value="max">Maximum</option><option value="5y">5 Jahre</option><option value="3y">3 Jahre</option><option value="1y">1 Jahr</option><option value="6m">6 Monate</option><option value="3m">3 Monate</option><option value="1m" selected>1 Monat</option><option value="1w">1 Woche</option><option value="3d">3 Tage</option></select></label></div></div><div id="chart" class="chart-area"><div class="empty-state">Die Daten werden geladen.</div></div><p id="history-coverage" class="history-coverage" hidden></p></div>',
   '      <aside class="panel detail-panel"><p class="eyebrow">DATENQUELLE</p><h2 id="source-name">Atlas Scraper</h2><p id="dataset-description" class="muted">Lesezugriff über einen geschützten HTTPS-Endpunkt.</p><div class="detail-rule"></div><div class="detail-row"><span>Aktualisiert</span><strong id="dataset-updated">–</strong></div><div class="detail-row"><span>Datensätze</span><strong id="record-total">–</strong></div><div class="detail-row"><span>Größe</span><strong id="dataset-size">–</strong></div><div class="detail-row"><span>Transport</span><strong class="secure-label">HTTPS · geschützt</strong></div></aside></section>',
   '    <section class="panel table-panel"><div class="table-heading"><div><p class="eyebrow">DATENANSICHT</p><h2>Einträge</h2></div><label class="search-wrap"><span class="sr-only">Datensätze filtern</span><span aria-hidden="true">⌕</span><input id="row-search" type="search" placeholder="Symbol oder Wert suchen" autocomplete="off" /></label></div><div id="table-meta" class="table-meta">Noch kein Datensatz geladen</div><div class="table-scroll"><table><thead id="table-head"></thead><tbody id="table-body"></tbody></table></div><p id="table-foot" class="table-foot"></p></section>',
   '  </main>',
@@ -34,11 +34,15 @@ const datasetSelect = document.querySelector<HTMLSelectElement>("#dataset-select
 const refreshButton = document.querySelector<HTMLButtonElement>("#refresh")!;
 const instrumentSelect = document.querySelector<HTMLSelectElement>("#instrument-select")!;
 const instrumentWrap = document.querySelector<HTMLElement>("#instrument-wrap")!;
+const rangeWrap = document.querySelector<HTMLElement>("#range-wrap")!;
+const rangeSelect = document.querySelector<HTMLSelectElement>("#range-select")!;
+const historyCoverage = document.querySelector<HTMLElement>("#history-coverage")!;
 const searchInput = document.querySelector<HTMLInputElement>("#row-search")!;
 let catalog: Catalog = { datasets: [] };
 let activeMeta: DatasetMeta | undefined;
 let activeDocument: JsonObject | undefined;
 let allRows: Row[] = [];
+const historyCache = new Map<string, { rows: Row[]; from: string; to: string }>();
 
 const priority: Record<string, number> = {
   major_forex_daily_rates_history: 0,
@@ -135,12 +139,23 @@ function renderChart(rows: Row[], datasetName: string): void {
   const symbols = Array.from(new Set(rows.map((row) => String(fieldValue(row, ["symbol", "ticker", "pair"]) || "")).filter(Boolean))).sort();
   const selected = instrumentSelect.value || symbols[0] || "";
   const visible = rows.filter((row) => !selected || String(fieldValue(row, ["symbol", "ticker", "pair"]) || "") === selected);
-  const datedPoints = visible.map((row) => ({
+  const businessPoints = visible.map((row) => ({
     x: Date.parse(String(row[timeKey])),
     y: Number(row[numberKey])
-  })).filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y)).sort((a, b) => a.x - b.x);
+  })).filter((point) => {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+    const weekday = new Date(point.x).getUTCDay();
+    return weekday !== 0 && weekday !== 6;
+  }).sort((a, b) => a.x - b.x);
+  const rangeDays: Record<string, number> = { "3d": 3, "1w": 7, "1m": 30, "3m": 91, "6m": 183, "1y": 365, "3y": 1095, "5y": 1825 };
+  const selectedRange = rangeSelect.value || "1m";
+  const latestTimestamp = businessPoints.length ? businessPoints[businessPoints.length - 1].x : 0;
+  const cutoffDays = rangeDays[selectedRange];
+  const datedPoints = cutoffDays
+    ? businessPoints.filter((point) => point.x >= latestTimestamp - cutoffDays * 86400000)
+    : businessPoints;
   if (datedPoints.length < 2) {
-    chart.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Für dieses Instrument liegt nur ein Messzeitpunkt vor.</strong><span>Die Tabelle zeigt den verfügbaren Snapshot; eine Kurve braucht mehrere historische Messpunkte.</span></div>';
+    chart.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Für dieses Instrument liegt noch kein Verlauf vor.</strong><span>Der Atlas-Datensatz enthält weniger als zwei Handelstage.</span></div>';
     return;
   }
   const maxPoints = 240;
@@ -157,14 +172,19 @@ function renderChart(rows: Row[], datasetName: string): void {
     return [x, y];
   });
   const path = coords.map((point, index) => (index ? "L" : "M") + point[0].toFixed(1) + " " + point[1].toFixed(1)).join(" ");
+  const first = datedPoints[0];
   const last = datedPoints[datedPoints.length - 1];
-  const firstDate = new Date(datedPoints[0].x).toISOString();
+  const delta = last.y - first.y;
+  const changePct = first.y ? delta / first.y * 100 : 0;
+  const trend = Math.abs(delta) < 0.0000001 ? "neutral" : delta > 0 ? "positive" : "negative";
+  const sign = delta > 0 ? "+" : "";
+  const firstDate = new Date(first.x).toISOString();
   const lastDate = new Date(last.x).toISOString();
   const chartSvg = '<svg class="line-chart" viewBox="0 0 900 260" role="img" aria-label="Kursverlauf ' + escapeHtml(selected || datasetName) + '">' +
     '<line x1="0" y1="66" x2="900" y2="66" class="chart-grid"/><line x1="0" y1="130" x2="900" y2="130" class="chart-grid"/><line x1="0" y1="194" x2="900" y2="194" class="chart-grid"/>' +
-    '<path d="' + path + '" class="chart-line"/><circle cx="' + coords[coords.length - 1][0].toFixed(1) + '" cy="' + coords[coords.length - 1][1].toFixed(1) + '" r="4.5" class="chart-dot"/>' +
+    '<path d="' + path + '" class="chart-line ' + trend + '"/><circle cx="' + coords[coords.length - 1][0].toFixed(1) + '" cy="' + coords[coords.length - 1][1].toFixed(1) + '" r="4.5" class="chart-dot ' + trend + '"/>' +
     "</svg>";
-  chart.innerHTML = '<div class="chart-value"><strong>' + escapeHtml(formatCell(numberKey, last.y)) + '</strong><span>' + escapeHtml(formatDate(lastDate)) + '</span></div>' + chartSvg +
+  chart.innerHTML = '<div class="chart-value"><div><strong>' + escapeHtml(formatCell(numberKey, last.y)) + '</strong><span>' + escapeHtml(formatDate(lastDate)) + '</span></div><b class="chart-change ' + trend + '">' + sign + changePct.toFixed(2).replace(".", ",") + "% · " + sign + escapeHtml(formatCell(numberKey, delta)) + '</b></div>' + chartSvg +
     '<div class="chart-axis"><span>' + escapeHtml(formatDate(firstDate)) + '</span><span>' + datedPoints.length.toLocaleString("de-DE") + " Werte · " + escapeHtml(selected || "alle Werte") + "</span><span>" + escapeHtml(formatDate(lastDate)) + "</span></div>";
 }
 
@@ -188,7 +208,12 @@ function renderTable(rows: Row[]): void {
   const columns = preferred.filter((key) => allKeys.includes(key)).concat(allKeys.filter((key) => !preferred.includes(key))).slice(0, 10);
   const timeKey = ["bar_time", "date", "timestamp", "datetime", "time"].find((key) => filtered.some((row) => typeof row[key] === "string"));
   const ordered = timeKey ? [...filtered].sort((a, b) => Date.parse(String(b[timeKey])) - Date.parse(String(a[timeKey]))) : filtered;
-  document.querySelector<HTMLTableSectionElement>("#table-head")!.innerHTML = columns.length ? "<tr>" + columns.map((key) => "<th>" + escapeHtml(key.replaceAll("_", " ")) + "</th>").join("") + "</tr>" : "";
+  const columnLabels: Record<string, string> = {
+    symbol: "Ticker", ticker: "Ticker", name: "Unternehmen", pair: "Währungspaar",
+    bar_time: "Zeit (Berlin)", date: "Datum", open: "Eröffnung", high: "Hoch",
+    low: "Tief", close: "Kurs", adj_close: "Kurs (angepasst)", volume: "Volumen"
+  };
+  document.querySelector<HTMLTableSectionElement>("#table-head")!.innerHTML = columns.length ? "<tr>" + columns.map((key) => "<th>" + escapeHtml(columnLabels[key] || key.replaceAll("_", " ")) + "</th>").join("") + "</tr>" : "";
   const shown = ordered.slice(0, 100);
   document.querySelector<HTMLTableSectionElement>("#table-body")!.innerHTML = shown.map((row) => "<tr>" + columns.map((key) => "<td>" + escapeHtml(formatCell(key, row[key])) + "</td>").join("") + "</tr>").join("");
   document.querySelector<HTMLElement>("#table-meta")!.textContent = filtered.length.toLocaleString("de-DE") + " Einträge" + (query ? " · gefiltert" : "");
@@ -202,6 +227,48 @@ function setMessage(message: string, error = false): void {
   element.textContent = message;
 }
 
+
+async function loadEquityHistory(symbol: string): Promise<void> {
+  const chart = document.querySelector<HTMLDivElement>("#chart")!;
+  historyCoverage.hidden = false;
+  chart.innerHTML = '<div class="empty-state">Historische Kurse für ' + escapeHtml(symbol) + ' werden geladen …</div>';
+  try {
+    let cached = historyCache.get(symbol);
+    if (!cached) {
+      const filename = "equity_history_" + symbol + ".json";
+      const documentData = await fetchJson<JsonObject>("/api/data?dataset=" + encodeURIComponent(filename));
+      const rows = extractRows(documentData);
+      const from = String(documentData.available_from || (rows[0] && rows[0].bar_time) || "");
+      const to = String(documentData.available_to || (rows[rows.length - 1] && rows[rows.length - 1].bar_time) || "");
+      cached = { rows, from, to };
+      historyCache.set(symbol, cached);
+    }
+    const combined = new Map<string, Row>();
+    for (const row of cached.rows) {
+      const timestamp = String(row.bar_time || row.date || "");
+      if (timestamp) combined.set(timestamp, row);
+    }
+    const live = allRows.find((row) => String(fieldValue(row, ["symbol", "ticker"]) || "") === symbol);
+    if (live) {
+      const timestamp = String(live.bar_time || live.date || "");
+      if (timestamp) combined.set(timestamp, live);
+    }
+    const rows = Array.from(combined.values()).sort((a, b) => Date.parse(String(a.bar_time || a.date)) - Date.parse(String(b.bar_time || b.date)));
+    const fromDate = cached.from ? formatDate(cached.from) : "unbekannt";
+    const toDate = cached.to ? formatDate(cached.to) : "unbekannt";
+    const availableDays = cached.from && cached.to ? Math.max(1, Math.ceil((Date.parse(cached.to) - Date.parse(cached.from)) / 86400000)) : 0;
+    const requestedDays: Record<string, number> = { "3d": 3, "1w": 7, "1m": 30, "3m": 91, "6m": 183, "1y": 365, "3y": 1095, "5y": 1825 };
+    const labels: Record<string, string> = { max: "Maximum", "5y": "5 Jahre", "3y": "3 Jahre", "1y": "1 Jahr", "6m": "6 Monate", "3m": "3 Monate", "1m": "1 Monat", "1w": "1 Woche", "3d": "3 Tage" };
+    const wanted = requestedDays[rangeSelect.value];
+    const shortfall = wanted && availableDays && wanted > availableDays ? " · Quelle enthält weniger Historie als gewählt; angezeigt wird der gesamte vorhandene Zeitraum." : "";
+    historyCoverage.textContent = "Kursarchiv: " + fromDate + " bis " + toDate + " · " + availableDays + " Tage verfügbar · Zeitraum: " + (labels[rangeSelect.value] || "Maximum") + shortfall;
+    renderChart(rows, "equity_hourly_prices");
+  } catch (error) {
+    historyCoverage.textContent = "Die historische Kursdatei für " + symbol + " konnte nicht geladen werden.";
+    chart.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Verlauf nicht verfügbar.</strong><span>' + escapeHtml(error instanceof Error ? error.message : "Atlas-Datensatz nicht erreichbar.") + "</span></div>";
+  }
+}
+
 function renderDataset(): void {
   if (!activeMeta || !activeDocument) return;
   allRows = extractRows(activeDocument);
@@ -212,9 +279,19 @@ function renderDataset(): void {
   document.querySelector<HTMLElement>("#record-total")!.textContent = Number(activeMeta.record_count ?? allRows.length).toLocaleString("de-DE");
   document.querySelector<HTMLElement>("#dataset-size")!.textContent = (activeMeta.bytes / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " KB";
   const symbols = Array.from(new Set(allRows.map((row) => String(fieldValue(row, ["symbol", "ticker", "pair"]) || "")).filter(Boolean))).sort();
-  instrumentWrap.hidden = symbols.length < 2;
-  instrumentSelect.innerHTML = symbols.map((symbol) => '<option value="' + escapeHtml(symbol) + '">' + escapeHtml(symbol) + "</option>").join("");
-  renderChart(allRows, activeMeta.dataset);
+  const isEquity = activeMeta.dataset === "equity_hourly_prices";
+  const previousSymbol = instrumentSelect.value;
+  instrumentWrap.hidden = !isEquity && symbols.length < 2;
+  rangeWrap.hidden = !isEquity;
+  historyCoverage.hidden = !isEquity;
+  instrumentSelect.innerHTML = symbols.map((symbol) => {
+    const row = allRows.find((entry) => String(fieldValue(entry, ["symbol", "ticker", "pair"]) || "") === symbol);
+    const label = row ? symbol + " · " + String(row.name || "") : symbol;
+    return '<option value="' + escapeHtml(symbol) + '">' + escapeHtml(label) + "</option>";
+  }).join("");
+  if (symbols.includes(previousSymbol)) instrumentSelect.value = previousSymbol;
+  if (isEquity && instrumentSelect.value) void loadEquityHistory(instrumentSelect.value);
+  else renderChart(allRows, activeMeta.dataset);
   renderTable(allRows);
   setMessage("");
 }
@@ -244,10 +321,10 @@ async function loadCatalog(keepSelection = true): Promise<void> {
   refreshButton.disabled = true;
   try {
     catalog = await fetchJson<Catalog>("/api/data");
-    const datasets = [...(catalog.datasets || [])].sort((a, b) => (priority[a.dataset] ?? 99) - (priority[b.dataset] ?? 99) || a.dataset.localeCompare(b.dataset));
+    const datasets = [...(catalog.datasets || [])].filter((meta) => !meta.dataset.startsWith("equity_history_")).sort((a, b) => (priority[a.dataset] ?? 99) - (priority[b.dataset] ?? 99) || a.dataset.localeCompare(b.dataset));
     datasetSelect.innerHTML = datasets.map((meta) => '<option value="' + escapeHtml(meta.filename) + '">' + escapeHtml(niceName(meta.dataset)) + "</option>").join("");
     datasetSelect.disabled = datasets.length === 0;
-    document.querySelector<HTMLElement>("#last-refresh")!.textContent = "Abfrage " + new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" }).format(new Date());
+
     if (!datasets.length) {
       activeMeta = undefined;
       activeDocument = undefined;
@@ -259,6 +336,7 @@ async function loadCatalog(keepSelection = true): Promise<void> {
     const previous = keepSelection && activeMeta ? datasets.find((item) => item.dataset === activeMeta?.dataset) : undefined;
     const selected = previous || datasets[0];
     datasetSelect.value = selected.filename;
+    document.querySelector<HTMLElement>("#last-refresh")!.textContent = "Datenstand Berlin: " + new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "short" }).format(new Date(selected.updated_at));
     await loadDataset(selected);
   } catch (error) {
     setMessage(error instanceof Error ? error.message : "Atlas konnte nicht erreicht werden.", true);
@@ -273,6 +351,7 @@ datasetSelect.addEventListener("change", () => {
   if (selected) void loadDataset(selected);
 });
 refreshButton.addEventListener("click", () => void loadCatalog(true));
-instrumentSelect.addEventListener("change", () => renderChart(allRows, activeMeta?.dataset || ""));
+instrumentSelect.addEventListener("change", () => activeMeta?.dataset === "equity_hourly_prices" ? void loadEquityHistory(instrumentSelect.value) : renderChart(allRows, activeMeta?.dataset || ""));
+rangeSelect.addEventListener("change", () => activeMeta?.dataset === "equity_hourly_prices" ? void loadEquityHistory(instrumentSelect.value) : renderChart(allRows, activeMeta?.dataset || ""));
 searchInput.addEventListener("input", () => renderTable(allRows));
 void loadCatalog(false);

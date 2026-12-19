@@ -121,3 +121,68 @@ footer { display: flex; justify-content: space-between; gap: 15px; padding: 25px
   .search-wrap { min-width: 0; }
   footer { flex-direction: column; }
 }
+
+
+/* Dark dashboard theme */
+:root {
+  color-scheme: dark;
+  color: #e6edf6;
+  background: #0b1220;
+  --ink: #e6edf6;
+  --muted: #9aa8bb;
+  --line: #28364b;
+  --green: #67dea0;
+  --navy: #111c30;
+}
+body { background: #0b1220; color: #e6edf6; }
+.topbar { border-color: #263248; }
+.brand { color: #e6edf6; }
+.brand b, .eyebrow, .muted, .refresh-time, .detail-row, .table-meta, .table-foot,
+.chart-axis, .chart-value span { color: #98a7bb; }
+.live-pill, .intro-note, .toolbar, .summary-card, .panel, .search-wrap {
+  background: #121d30;
+  border-color: #28364b;
+  color: #d7e0eb;
+}
+.intro-note strong, .panel-heading h2, .table-heading h2, .detail-panel h2,
+.summary-card strong, .chart-value strong, td { color: #e6edf6; }
+.intro-copy { color: #a4b0c0; }
+.brand-mark { background: #18243a; }
+.note-icon { background: #173328; color: #68dca0; }
+select, input {
+  color-scheme: dark;
+  background: #0d1728;
+  border-color: #334159;
+  color: #e6edf6;
+}
+select:focus, input:focus { border-color: #57c78b; box-shadow: 0 0 0 3px #57c78b24; }
+.search-wrap input { background: transparent; }
+.refresh-button { background: #1b2b45; }
+.refresh-button:hover { background: #263b5c; }
+.summary-card small, .table-meta, .table-foot { color: #8d9cb0; }
+.detail-rule, .detail-row { border-color: #28364b; }
+.chart-grid, .table-scroll { border-color: #29364a; }
+.chart-grid { stroke: #29364a; }
+th { background: #1a2639; color: #a5b2c3; }
+td { border-color: #263248; }
+tbody tr:hover { background: #19273b; }
+.chart-line.positive, .chart-dot.positive { stroke: #5bd69a; }
+.chart-line.negative, .chart-dot.negative { stroke: #ff6b73; }
+.chart-line.neutral, .chart-dot.neutral { stroke: #aab4c1; }
+.chart-change { font-size: 13px; font-weight: 750; }
+.chart-change.positive { color: #5bd69a; }
+.chart-change.negative { color: #ff737a; }
+.chart-change.neutral { color: #aab4c1; }
+.chart-controls { display: flex; align-items: end; gap: 12px; }
+.history-coverage {
+  margin: 0 4px 3px;
+  color: #a3afbf;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.history-coverage[hidden] { display: none; }
+@media (max-width: 680px) {
+  h1 { font-size: clamp(35px, 9.5vw, 48px); line-height: 1.03; }
+  .chart-controls { width: 100%; align-items: stretch; flex-direction: column; }
+  .instrument-control { min-width: 0; }
+}
