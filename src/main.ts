@@ -41,10 +41,10 @@ let activeDocument: JsonObject | undefined;
 let allRows: Row[] = [];
 
 const priority: Record<string, number> = {
-  equity_hourly_prices: 0,
-  equity_hourly_prices_history: 1,
-  major_forex_hourly_rates: 2,
-  major_forex_daily_rates_history: 3,
+  major_forex_daily_rates_history: 0,
+  equity_hourly_prices: 1,
+  equity_hourly_prices_history: 2,
+  major_forex_hourly_rates: 3,
   crypto_hourly_prices: 4,
   cryptocurrency_hourly_prices: 4,
   sp500_upcoming_earnings: 5,
@@ -135,14 +135,18 @@ function renderChart(rows: Row[], datasetName: string): void {
   const symbols = Array.from(new Set(rows.map((row) => String(fieldValue(row, ["symbol", "ticker", "pair"]) || "")).filter(Boolean))).sort();
   const selected = instrumentSelect.value || symbols[0] || "";
   const visible = rows.filter((row) => !selected || String(fieldValue(row, ["symbol", "ticker", "pair"]) || "") === selected);
-  const points = visible.map((row) => ({
-    x: Date.parse(String(row[timeKey])) || 0,
+  const datedPoints = visible.map((row) => ({
+    x: Date.parse(String(row[timeKey])),
     y: Number(row[numberKey])
-  })).filter((point) => Number.isFinite(point.y)).sort((a, b) => a.x - b.x).slice(-240);
-  if (points.length < 2) {
-    chart.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Zu wenige Werte für einen Verlauf.</strong><span>Neue Scraper-Läufe ergänzen die Zeitreihe.</span></div>';
+  })).filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y)).sort((a, b) => a.x - b.x);
+  if (datedPoints.length < 2) {
+    chart.innerHTML = '<div class="empty-state"><span class="empty-mark">◎</span><strong>Für dieses Instrument liegt nur ein Messzeitpunkt vor.</strong><span>Die Tabelle zeigt den verfügbaren Snapshot; eine Kurve braucht mehrere historische Messpunkte.</span></div>';
     return;
   }
+  const maxPoints = 240;
+  const points = datedPoints.length <= maxPoints
+    ? datedPoints
+    : Array.from({ length: maxPoints }, (_, index) => datedPoints[Math.round(index * (datedPoints.length - 1) / (maxPoints - 1))]);
   const width = 900, height = 260, padX = 12, padY = 18;
   const min = Math.min(...points.map((point) => point.y));
   const max = Math.max(...points.map((point) => point.y));
@@ -153,13 +157,15 @@ function renderChart(rows: Row[], datasetName: string): void {
     return [x, y];
   });
   const path = coords.map((point, index) => (index ? "L" : "M") + point[0].toFixed(1) + " " + point[1].toFixed(1)).join(" ");
-  const last = points[points.length - 1];
+  const last = datedPoints[datedPoints.length - 1];
+  const firstDate = new Date(datedPoints[0].x).toISOString();
+  const lastDate = new Date(last.x).toISOString();
   const chartSvg = '<svg class="line-chart" viewBox="0 0 900 260" role="img" aria-label="Kursverlauf ' + escapeHtml(selected || datasetName) + '">' +
     '<line x1="0" y1="66" x2="900" y2="66" class="chart-grid"/><line x1="0" y1="130" x2="900" y2="130" class="chart-grid"/><line x1="0" y1="194" x2="900" y2="194" class="chart-grid"/>' +
     '<path d="' + path + '" class="chart-line"/><circle cx="' + coords[coords.length - 1][0].toFixed(1) + '" cy="' + coords[coords.length - 1][1].toFixed(1) + '" r="4.5" class="chart-dot"/>' +
     "</svg>";
-  chart.innerHTML = '<div class="chart-value"><strong>' + escapeHtml(formatCell(numberKey, last.y)) + '</strong><span>' + escapeHtml(formatDate(visible[visible.length - 1]?.[timeKey])) + '</span></div>' + chartSvg +
-    '<div class="chart-axis"><span>' + escapeHtml(formatDate(visible[0]?.[timeKey])) + '</span><span>' + points.length + " Werte · " + escapeHtml(selected || "alle Werte") + "</span><span>" + escapeHtml(formatDate(visible[visible.length - 1]?.[timeKey])) + "</span></div>";
+  chart.innerHTML = '<div class="chart-value"><strong>' + escapeHtml(formatCell(numberKey, last.y)) + '</strong><span>' + escapeHtml(formatDate(lastDate)) + '</span></div>' + chartSvg +
+    '<div class="chart-axis"><span>' + escapeHtml(formatDate(firstDate)) + '</span><span>' + datedPoints.length.toLocaleString("de-DE") + " Werte · " + escapeHtml(selected || "alle Werte") + "</span><span>" + escapeHtml(formatDate(lastDate)) + "</span></div>";
 }
 
 function summaryCards(rows: Row[], meta: DatasetMeta): string {
@@ -180,11 +186,13 @@ function renderTable(rows: Row[]): void {
   const preferred = ["symbol", "ticker", "name", "pair", "bar_time", "date", "open", "high", "low", "close", "rate", "volume", "publication_timing"];
   const allKeys = Array.from(new Set(filtered.flatMap((row) => Object.keys(row))));
   const columns = preferred.filter((key) => allKeys.includes(key)).concat(allKeys.filter((key) => !preferred.includes(key))).slice(0, 10);
+  const timeKey = ["bar_time", "date", "timestamp", "datetime", "time"].find((key) => filtered.some((row) => typeof row[key] === "string"));
+  const ordered = timeKey ? [...filtered].sort((a, b) => Date.parse(String(b[timeKey])) - Date.parse(String(a[timeKey]))) : filtered;
   document.querySelector<HTMLTableSectionElement>("#table-head")!.innerHTML = columns.length ? "<tr>" + columns.map((key) => "<th>" + escapeHtml(key.replaceAll("_", " ")) + "</th>").join("") + "</tr>" : "";
-  const shown = filtered.slice(0, 100);
+  const shown = ordered.slice(0, 100);
   document.querySelector<HTMLTableSectionElement>("#table-body")!.innerHTML = shown.map((row) => "<tr>" + columns.map((key) => "<td>" + escapeHtml(formatCell(key, row[key])) + "</td>").join("") + "</tr>").join("");
   document.querySelector<HTMLElement>("#table-meta")!.textContent = filtered.length.toLocaleString("de-DE") + " Einträge" + (query ? " · gefiltert" : "");
-  document.querySelector<HTMLElement>("#table-foot")!.textContent = filtered.length > shown.length ? "Die Tabelle zeigt die ersten 100 passenden Einträge. Suche, um weitere Werte einzugrenzen." : "";
+  document.querySelector<HTMLElement>("#table-foot")!.textContent = filtered.length > shown.length ? "Die Tabelle zeigt die 100 neuesten passenden Einträge. Suche, um weitere Werte einzugrenzen." : "";
 }
 
 function setMessage(message: string, error = false): void {
